@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rapid Fire: Space Quiz</title>
+<style>
+  :root { --sky:#17153b; --panel:#231f55; --text:#f3f1ff; --fuel:#ffb547; --good:#1f8a5b; --bad:#b83a4b; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px;
+         background:var(--sky); color:var(--text); font:18px/1.5 "Trebuchet MS", sans-serif; }
+  main { width:100%; max-width:560px; }
+  h1 { font-size:2.6rem; line-height:1.1; margin:0 0 12px; }
+  h2 { font-size:1.45rem; line-height:1.3; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:2px solid #575097;
+           border-radius:10px; padding:12px 16px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--fuel); }
+  button:focus-visible { outline:3px solid var(--fuel); outline-offset:2px; }
+  button:disabled { cursor:default; }
+  .primary { background:var(--fuel); border-color:var(--fuel); color:var(--sky); font-weight:bold; }
+  .option { display:block; width:100%; text-align:left; margin:10px 0; }
+  .option.correct { background:var(--good); border-color:#7ee2b0; }
+  .option.wrong { background:var(--bad); border-color:#ff9daa; }
+  .status { display:flex; justify-content:space-between; }
+  .track { height:10px; background:var(--panel); border-radius:5px; overflow:hidden; margin-top:8px; }
+  #bar { height:100%; background:var(--fuel); }
+  #feedback { min-height:1.5em; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="start">
+    <h1>Rapid Fire: Space</h1>
+    <p>12 questions, 15 seconds each. Answer before the fuel runs out.</p>
+    <p id="best-start"></p>
+    <button class="primary" id="start-btn">Start quiz</button>
+  </section>
+
+  <section id="quiz" hidden>
+    <div class="status"><span id="progress"></span><span id="score"></span><span id="time"></span></div>
+    <div class="track"><div id="bar"></div></div>
+    <h2 id="question"></h2>
+    <div id="options"></div>
+    <p id="feedback" aria-live="polite"></p>
+    <button class="primary" id="next-btn" hidden>Next question</button>
+  </section>
+
+  <section id="results" hidden>
+    <h1 id="final"></h1>
+    <p id="verdict"></p>
+    <p id="best-end"></p>
+    <ul id="review"></ul>
+    <button class="primary" id="restart-btn">Restart quiz</button>
+  </section>
+</main>
+
+<script>
+// Question data. "answer" must match one of the options exactly.
+const QUESTIONS = [
+  { q: "Which is the largest planet in our solar system?", options: ["Jupiter", "Saturn", "Neptune", "Earth"], answer: "Jupiter" },
+  { q: "Which planet is closest to the Sun?", options: ["Mercury", "Venus", "Mars", "Earth"], answer: "Mercury" },
+  { q: "Which planet has the hottest surface?", options: ["Venus", "Mercury", "Mars", "Jupiter"], answer: "Venus" },
+  { q: "Who was the first human in space?", options: ["Yuri Gagarin", "Neil Armstrong", "Alan Shepard", "John Glenn"], answer: "Yuri Gagarin" },
+  { q: "Who was the first person to walk on the Moon?", options: ["Neil Armstrong", "Buzz Aldrin", "Michael Collins", "Yuri Gagarin"], answer: "Neil Armstrong" },
+  { q: "About how long does sunlight take to reach Earth?", options: ["8 minutes", "8 seconds", "8 hours", "8 days"], answer: "8 minutes" },
+  { q: "Which galaxy do we live in?", options: ["Milky Way", "Andromeda", "Triangulum", "Whirlpool"], answer: "Milky Way" },
+  { q: "Which planet is called the Red Planet?", options: ["Mars", "Jupiter", "Venus", "Saturn"], answer: "Mars" },
+  { q: "Which mission made the first soft landing near the Moon’s south pole?", options: ["Chandrayaan-3", "Apollo 11", "Chang’e 4", "Luna 9"], answer: "Chandrayaan-3" },
+  { q: "What is the largest moon in the solar system?", options: ["Ganymede", "Titan", "Europa", "Our Moon"], answer: "Ganymede" },
+  { q: "What was the first artificial satellite?", options: ["Sputnik 1", "Explorer 1", "Vostok 1", "Aryabhata"], answer: "Sputnik 1" },
+  { q: "Which planet takes longest to spin once on its axis?", options: ["Venus", "Mercury", "Neptune", "Saturn"], answer: "Venus" }
+];
+
+const SECONDS = 15;
+const BEST_KEY = "rapidfire-best";
+const $ = id => document.getElementById(id);
+
+// Quiz state
+let deck = [], current = 0, score = 0, missed = [], timerId = null, deadline = 0;
+
+function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function getBest() {
+  try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch { return 0; }
+}
+function saveBest(value) {
+  try { localStorage.setItem(BEST_KEY, value); } catch { /* storage blocked */ }
+}
+
+function show(screen) {
+  ["start", "quiz", "results"].forEach(id => $(id).hidden = id !== screen);
+}
+
+function stopTimer() {
+  clearInterval(timerId);
+  timerId = null;
+}
+
+function startTimer() {
+  stopTimer(); // never allow two timers at once
+  deadline = Date.now() + SECONDS * 1000;
+  tick();
+  timerId = setInterval(tick, 100);
+}
+
+function tick() {
+  const left = Math.max(0, deadline - Date.now());
+  $("time").textContent = Math.ceil(left / 1000) + "s";
+  $("bar").style.width = (left / (SECONDS * 1000)) * 100 + "%";
+  if (left === 0) answer(null);
+}
+
+function startQuiz() {
+  deck = shuffle(QUESTIONS);
+  current = score = 0;
+  missed = [];
+  show("quiz");
+  showQuestion();
+}
+
+function showQuestion() {
+  const item = deck[current];
+  $("progress").textContent = `Question ${current + 1} of ${deck.length}`;
+  $("score").textContent = `Score: ${score}`;
+  $("question").textContent = item.q;
+  $("feedback").textContent = "";
+  $("next-btn").hidden = true;
+  $("options").replaceChildren(...shuffle(item.options).map(text => {
+    const btn = document.createElement("button");
+    btn.className = "option";
+    btn.textContent = text;
+    btn.onclick = () => answer(text);
+    return btn;
+  }));
+  startTimer();
+}
+
+// choice is null when time runs out
+function answer(choice) {
+  stopTimer();
+  const item = deck[current];
+  if (Date.now() >= deadline) choice = null; // a late click counts as time up
+  const right = choice === item.answer;
+  if (right) score++;
+  else missed.push(item);
+
+  [...$("options").children].forEach(btn => {
+    btn.disabled = true;
+    if (btn.textContent === item.answer) btn.classList.add("correct");
+    else if (btn.textContent === choice) btn.classList.add("wrong");
+  });
+
+  $("score").textContent = `Score: ${score}`;
+  $("feedback").textContent = right ? "Correct!"
+    : `${choice === null ? "Time’s up." : "Not quite."} The answer is ${item.answer}.`;
+  $("next-btn").textContent = current === deck.length - 1 ? "See results" : "Next question";
+  $("next-btn").hidden = false;
+  $("next-btn").focus();
+}
+
+function next() {
+  current++;
+  if (current < deck.length) showQuestion();
+  else showResults();
+}
+
+function showResults() {
+  stopTimer();
+  const best = getBest();
+  if (score > best) saveBest(score);
+  $("final").textContent = `${score} out of ${deck.length}`;
+  $("verdict").textContent = score === deck.length ? "Perfect flight!"
+    : score >= deck.length / 2 ? "Solid orbit." : "Back to the launch pad.";
+  $("best-end").textContent = score > best ? "New high score!" : `High score: ${best}`;
+  $("review").replaceChildren(...missed.map(item => {
+    const li = document.createElement("li");
+    li.textContent = `${item.q} Answer: ${item.answer}`;
+    return li;
+  }));
+  show("results");
+}
+
+$("start-btn").onclick = startQuiz;
+$("restart-btn").onclick = startQuiz;
+$("next-btn").onclick = next;
+
+// Keys 1 to 4 pick an answer
+document.addEventListener("keydown", e => {
+  if ($("quiz").hidden || timerId === null) return;
+  $("options").children[Number(e.key) - 1]?.click();
+});
+
+if (getBest()) $("best-start").textContent = `High score: ${getBest()}`;
+</script>
+</body>
+</html>
