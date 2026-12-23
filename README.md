@@ -2,7 +2,7 @@
 
 A timed multiple-choice quiz about space, built with plain HTML, CSS and JavaScript.
 
-**Live site:** _add your link_
+**Live site:** https://prash727.github.io/AscentLabs_RapidFire/
 
 ## Features
 - 12 questions stored as an array of objects, shown one at a time
@@ -13,7 +13,7 @@ A timed multiple-choice quiz about space, built with plain HTML, CSS and JavaScr
 - Extras: shuffled questions and options, high score saved in the browser, keys 1–4 to answer
 
 ## How to run
-Download or clone the repo and open `index.html` in a browser. There is nothing to install.
+Download or clone the repo and open `https://prash727.github.io/AscentLabs_RapidFire/` in a browser. There is nothing to install.
 
 ## Screenshot
 ![Quiz screen](screenshot.png)
